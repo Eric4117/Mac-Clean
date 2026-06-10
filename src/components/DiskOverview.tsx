@@ -12,7 +12,11 @@ export function DiskOverview({ diskInfo }: Props) {
     );
   }
 
-  const usedPct = diskInfo.total_bytes > 0 ? diskInfo.used_bytes / diskInfo.total_bytes : 0;
+  // On APFS, multiple volumes share the same pool. df "used" only reflects one volume.
+  // Use (total - available) / total to represent actual disk occupancy across all volumes.
+  const usedPct = diskInfo.total_bytes > 0
+    ? (diskInfo.total_bytes - diskInfo.available_bytes) / diskInfo.total_bytes
+    : 0;
   const radius = 34;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference * (1 - usedPct);
@@ -22,7 +26,7 @@ export function DiskOverview({ diskInfo }: Props) {
       <div className="flex items-center gap-3">
         <div className="text-right">
           <div className="text-xs text-[var(--color-mac-secondary)]">
-            {formatBytes(diskInfo.used_bytes)} / {formatBytes(diskInfo.total_bytes)}
+            {formatBytes(diskInfo.total_bytes - diskInfo.available_bytes)} / {formatBytes(diskInfo.total_bytes)}
           </div>
           <div className="text-xs text-[var(--color-mac-secondary)]">
             可用 {formatBytes(diskInfo.available_bytes)}
