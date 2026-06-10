@@ -35,54 +35,53 @@ pub fn binary_exists(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Fast directory size via macOS `du -sk`.
+/// Returns (bytes, 0) — file count not available from du but it's instant.
 pub fn dir_size(path: &Path) -> (u64, u64) {
-    let mut total_bytes = 0u64;
-    let mut file_count = 0u64;
     if !path.exists() {
         return (0, 0);
     }
-    // Cap at 200k files per directory to prevent runaway scans
-    const MAX_FILES: u64 = 200_000;
-    for entry in walkdir::WalkDir::new(path)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
-        if file_count >= MAX_FILES {
-            break;
-        }
-        if entry.file_type().is_file() {
-            if let Ok(meta) = entry.metadata() {
-                total_bytes += meta.len();
-                file_count += 1;
-            }
-        }
-    }
-    (total_bytes, file_count)
+    let out = std::process::Command::new("du")
+        .args(["-sk", "--", &path.display().to_string()])
+        .output()
+        .unwrap_or_else(|_| std::process::Output {
+            status: std::process::ExitStatus::default(),
+            stdout: vec![],
+            stderr: vec![],
+        });
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let kb: u64 = stdout
+        .lines()
+        .last()
+        .and_then(|l| l.split_whitespace().next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (kb * 1024, 0)
 }
 
+/// Top N direct children by size, using `du -sk path/*` (one syscall, very fast).
 pub fn top_entries(path: &Path, limit: usize) -> Vec<PathEntry> {
     if !path.exists() {
         return vec![];
     }
-    let mut entries: Vec<PathEntry> = std::fs::read_dir(path)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok())
-        .map(|e| {
-            let p = e.path();
-            let size = if p.is_dir() {
-                dir_size(&p).0
-            } else {
-                p.metadata().map(|m| m.len()).unwrap_or(0)
-            };
-            PathEntry {
-                path: p.display().to_string(),
-                size_bytes: size,
-            }
+    // du -sk on each direct child — macOS getattrlistbulk makes this fast
+    let pattern = format!("{}/*", path.display());
+    let out = std::process::Command::new("sh")
+        .args(["-c", &format!("du -sk -- {}  2>/dev/null", &pattern)])
+        .output();
+    let Ok(out) = out else { return vec![] };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    let mut entries: Vec<PathEntry> = stdout
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(2, '\t');
+            let kb: u64 = parts.next()?.trim().parse().ok()?;
+            let p = parts.next()?.trim().to_string();
+            Some(PathEntry { path: p, size_bytes: kb * 1024 })
         })
         .collect();
+
     entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     entries.truncate(limit);
     entries
@@ -90,26 +89,26 @@ pub fn top_entries(path: &Path, limit: usize) -> Vec<PathEntry> {
 
 pub fn scan_paths(category_id: &str, paths: &[PathBuf]) -> ScanProgress {
     let mut total_bytes = 0u64;
-    let mut total_count = 0u64;
     let mut all_top: Vec<PathEntry> = vec![];
 
     for path in paths {
         if !path.exists() {
             continue;
         }
-        let (bytes, count) = dir_size(path);
+        let (bytes, _) = dir_size(path);
         total_bytes += bytes;
-        total_count += count;
-        all_top.extend(top_entries(path, 20));
+        all_top.extend(top_entries(path, 10));
     }
 
     all_top.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     all_top.truncate(50);
 
+    let file_count = all_top.len() as u64; // approximate
+
     ScanProgress {
         category_id: category_id.to_string(),
         size_bytes: total_bytes,
-        file_count: total_count,
+        file_count,
         top_paths: all_top,
     }
 }
