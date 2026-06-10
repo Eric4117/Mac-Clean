@@ -1,45 +1,6 @@
-use super::Category;
+use super::{run_timed_sh, shell_quote, Category};
 use crate::types::{CategoryMeta, ScanProgress};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
-
-fn run_sh_timed(cmd: &str, timeout_secs: u64) -> u64 {
-    let mut child = match std::process::Command::new("sh")
-        .args(["-c", cmd])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(_) => return 0,
-    };
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return 0;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(_) => {
-                let _ = child.kill();
-                return 0;
-            }
-        }
-    }
-    let out = match child.wait_with_output() {
-        Ok(o) => o,
-        Err(_) => return 0,
-    };
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(0)
-}
 
 pub struct AppCache;
 impl Category for AppCache {
@@ -55,13 +16,16 @@ impl Category for AppCache {
 
     fn scan(&self) -> ScanProgress {
         let home = std::env::var("HOME").unwrap_or_default();
+        // Single glob-based du: list Cache/Caches dirs for all apps, run in parallel.
         let cmd = format!(
-            r#"du -sk -- "{home}/Library/Application Support"/*/Cache \
-                          "{home}/Library/Application Support"/*/Caches \
-                          "{home}/Library/Containers"/*/Data/Library/Caches \
-                          2>/dev/null | awk '{{s+=$1}} END {{print s}}'"#
+            r#"ls -1d {h}/Library/Application\ Support/*/Cache \
+                         {h}/Library/Application\ Support/*/Caches \
+                         {h}/Library/Containers/*/Data/Library/Caches \
+                         2>/dev/null | head -200 | \
+               xargs -P4 du -sk 2>/dev/null | awk '{{s+=$1}} END {{print s+0}}'"#,
+            h = shell_quote(&home)
         );
-        let kb = run_sh_timed(&cmd, 10);
+        let kb = run_timed_sh(&cmd, 10).unwrap_or(0);
         ScanProgress {
             category_id: "app_cache".into(),
             size_bytes: kb * 1024,
@@ -95,18 +59,30 @@ impl Category for ElectronApps {
             .iter()
             .flat_map(|app| {
                 vec![
-                    format!(r#""{base}/{app}/Cache""#),
-                    format!(r#""{base}/{app}/CachedData""#),
-                    format!(r#""{base}/{app}/Code Cache""#),
-                    format!(r#""{base}/{app}/GPUCache""#),
+                    format!("{base}/{app}/Cache"),
+                    format!("{base}/{app}/CachedData"),
+                    format!("{base}/{app}/Code Cache"),
+                    format!("{base}/{app}/GPUCache"),
                 ]
             })
+            .filter(|p| std::path::Path::new(p).exists())
+            .map(|p| shell_quote(&p))
             .collect();
+
+        if dirs.is_empty() {
+            return ScanProgress {
+                category_id: "electron_apps".into(),
+                size_bytes: 0,
+                file_count: 0,
+                top_paths: vec![],
+            };
+        }
+
         let cmd = format!(
-            "du -sk -- {} 2>/dev/null | awk '{{s+=$1}} END {{print s}}'",
+            "du -sk -- {} 2>/dev/null | awk '{{s+=$1}} END {{print s+0}}'",
             dirs.join(" ")
         );
-        let kb = run_sh_timed(&cmd, 8);
+        let kb = run_timed_sh(&cmd, 8).unwrap_or(0);
         ScanProgress {
             category_id: "electron_apps".into(),
             size_bytes: kb * 1024,

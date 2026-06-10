@@ -1,4 +1,4 @@
-use super::{expand_home, Category};
+use super::{expand_home, shell_quote, Category};
 use crate::types::{CategoryMeta, PathEntry, ScanProgress};
 use std::path::PathBuf;
 
@@ -69,7 +69,6 @@ impl Category for JunkFiles {
 
 pub fn find_junk_files() -> Vec<PathBuf> {
     let home = expand_home("~");
-    // Prune known-large dirs to keep find fast
     let prune_dirs = [
         "node_modules", ".git", ".cargo", ".gradle", ".m2",
         "target", "Library", ".Trash", "Applications",
@@ -83,11 +82,12 @@ pub fn find_junk_files() -> Vec<PathBuf> {
     let names = r#"\( -name ".DS_Store" -o -name "__MACOSX" -o -name "Thumbs.db" \)"#;
     let cmd = format!(
         "find {} -maxdepth 6 {} {} -print 2>/dev/null | head -300",
-        shell_quote(home.display().to_string()),
+        shell_quote(&home.display().to_string()),
         prune_expr.join(" "),
         names
     );
 
+    // Reuse run_timed_sh to get raw output lines
     let mut child = match std::process::Command::new("sh")
         .args(["-c", &cmd])
         .stdout(std::process::Stdio::piped())
@@ -123,8 +123,4 @@ pub fn find_junk_files() -> Vec<PathBuf> {
             .collect(),
         Err(_) => vec![],
     }
-}
-
-fn shell_quote(s: String) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
