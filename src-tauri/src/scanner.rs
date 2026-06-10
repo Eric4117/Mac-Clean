@@ -40,17 +40,18 @@ pub async fn scan_all(app: AppHandle) -> Result<ScanSummary, String> {
 
 #[tauri::command]
 pub fn get_disk_info() -> Result<DiskInfo, String> {
-    // Try diskutil first — matches macOS "储存空间" panel exactly.
-    if let Some(info) = disk_info_via_diskutil() {
+    // system_profiler matches macOS "储存空间" panel exactly.
+    if let Some(info) = disk_info_via_system_profiler() {
         return Ok(info);
     }
     // Fallback: df -k /
     disk_info_via_df()
 }
 
-fn disk_info_via_diskutil() -> Option<DiskInfo> {
-    let output = std::process::Command::new("diskutil")
-        .args(["info", "/"])
+/// Use system_profiler SPStorageDataType — same data source as macOS "储存空间" panel.
+fn disk_info_via_system_profiler() -> Option<DiskInfo> {
+    let output = std::process::Command::new("system_profiler")
+        .args(["SPStorageDataType", "-json"])
         .output()
         .ok()?;
 
@@ -58,29 +59,21 @@ fn disk_info_via_diskutil() -> Option<DiskInfo> {
         return None;
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut total_bytes: u64 = 0;
-    let mut available_bytes: u64 = 0;
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let volumes = json["SPStorageDataType"].as_array()?;
 
-    for line in stdout.lines() {
-        if line.contains("Container Total Space") || line.contains("Disk Size") {
-            if total_bytes == 0 {
-                if let Some(b) = parse_diskutil_bytes(line) {
-                    total_bytes = b;
-                }
-            }
-        } else if line.contains("Container Free Space") || line.contains("Volume Free Space") {
-            if available_bytes == 0 {
-                if let Some(b) = parse_diskutil_bytes(line) {
-                    available_bytes = b;
-                }
-            }
-        }
-    }
+    // Prefer the volume mounted at "/" or named "Macintosh HD".
+    // Fall back to the first volume that has a size_in_bytes field.
+    let vol = volumes
+        .iter()
+        .find(|v| {
+            v["mount_point"].as_str() == Some("/")
+                || v["_name"].as_str() == Some("Macintosh HD")
+        })
+        .or_else(|| volumes.first())?;
 
-    if total_bytes == 0 {
-        return None;
-    }
+    let total_bytes = vol["size_in_bytes"].as_u64()?;
+    let available_bytes = vol["free_space_in_bytes"].as_u64().unwrap_or(0);
 
     Some(DiskInfo {
         total_bytes,
@@ -113,13 +106,3 @@ fn disk_info_via_df() -> Result<DiskInfo, String> {
     })
 }
 
-/// Parse bytes from diskutil output line like:
-/// "   Container Total Space:  494.4 GB (494384795648 Bytes) ..."
-fn parse_diskutil_bytes(line: &str) -> Option<u64> {
-    let start = line.find('(')?;
-    let rest = &line[start + 1..];
-    let end = rest.find(" Bytes")?;
-    // Strip commas in case locale formats numbers like "494,384,795,648"
-    let num_str = rest[..end].trim().replace(',', "");
-    num_str.parse().ok()
-}
