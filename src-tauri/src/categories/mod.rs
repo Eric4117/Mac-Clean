@@ -16,6 +16,10 @@ pub trait Category: Send + Sync {
     fn is_available(&self) -> bool {
         true
     }
+    /// Override to provide a custom fast scan (e.g. glob-based single du call).
+    fn scan(&self) -> ScanProgress {
+        scan_paths(&self.meta().id, &self.target_paths())
+    }
 }
 
 pub fn expand_home(path: &str) -> PathBuf {
@@ -87,9 +91,10 @@ pub fn top_entries(path: &Path, limit: usize) -> Vec<PathEntry> {
     entries
 }
 
+/// Initial scan: only compute total size (no top_entries to avoid hundreds of du calls).
+/// Top entries are fetched on demand when the user expands a category.
 pub fn scan_paths(category_id: &str, paths: &[PathBuf]) -> ScanProgress {
     let mut total_bytes = 0u64;
-    let mut all_top: Vec<PathEntry> = vec![];
 
     for path in paths {
         if !path.exists() {
@@ -97,19 +102,13 @@ pub fn scan_paths(category_id: &str, paths: &[PathBuf]) -> ScanProgress {
         }
         let (bytes, _) = dir_size(path);
         total_bytes += bytes;
-        all_top.extend(top_entries(path, 10));
     }
-
-    all_top.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
-    all_top.truncate(50);
-
-    let file_count = all_top.len() as u64; // approximate
 
     ScanProgress {
         category_id: category_id.to_string(),
         size_bytes: total_bytes,
-        file_count,
-        top_paths: all_top,
+        file_count: 0,
+        top_paths: vec![],
     }
 }
 

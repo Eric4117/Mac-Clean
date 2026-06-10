@@ -1,5 +1,5 @@
-use super::{expand_home, Category};
-use crate::types::CategoryMeta;
+use super::Category;
+use crate::types::{CategoryMeta, ScanProgress};
 use std::path::PathBuf;
 
 pub struct AppCache;
@@ -12,49 +12,35 @@ impl Category for AppCache {
             requires_sudo: false,
         }
     }
-    fn target_paths(&self) -> Vec<PathBuf> {
-        // Return top-level dirs only; scanner will compute size per dir
-        // Exclude electron apps (handled by ElectronApps category) and browsers
-        const EXCLUDED: &[&str] = &[
-            "Slack", "Discord", "Spotify", "Notion", "Postman",
-            "zoom.us", "Microsoft Teams", "Figma", "Linear",
-            "Google", "BraveSoftware", "Microsoft Edge",
-            "Firefox", "Mozilla",
-        ];
+    fn target_paths(&self) -> Vec<PathBuf> { vec![] }
 
-        let app_support = expand_home("~/Library/Application Support");
-        let containers = expand_home("~/Library/Containers");
-        let mut paths = vec![];
-
-        if let Ok(entries) = std::fs::read_dir(&app_support) {
-            for entry in entries.filter_map(|e| e.ok()) {
-                let app_name = entry.file_name().to_string_lossy().to_string();
-                if EXCLUDED.iter().any(|e| app_name.starts_with(e)) {
-                    continue;
-                }
-                // Only add if Cache or Caches subdir exists
-                for sub in &["Cache", "Caches"] {
-                    let p = entry.path().join(sub);
-                    if p.exists() {
-                        paths.push(p);
-                        break; // don't add both Cache and Caches for same app
-                    }
-                }
-            }
+    fn scan(&self) -> ScanProgress {
+        let home = std::env::var("HOME").unwrap_or_default();
+        // One shell invocation using glob expansion — much faster than N individual du calls.
+        let cmd = format!(
+            r#"du -sk -- "{home}/Library/Application Support"/*/Cache \
+                          "{home}/Library/Application Support"/*/Caches \
+                          "{home}/Library/Containers"/*/Data/Library/Caches \
+                          2>/dev/null | awk '{{s+=$1}} END {{print s}}'"#
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", &cmd])
+            .output()
+            .unwrap_or_else(|_| std::process::Output {
+                status: std::process::ExitStatus::default(),
+                stdout: vec![],
+                stderr: vec![],
+            });
+        let kb: u64 = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        ScanProgress {
+            category_id: "app_cache".into(),
+            size_bytes: kb * 1024,
+            file_count: 0,
+            top_paths: vec![],
         }
-        // Containers: limit to first 50 to avoid runaway scans
-        if let Ok(entries) = std::fs::read_dir(&containers) {
-            let mut count = 0;
-            for entry in entries.filter_map(|e| e.ok()) {
-                if count >= 50 { break; }
-                let p = entry.path().join("Data/Library/Caches");
-                if p.exists() {
-                    paths.push(p);
-                    count += 1;
-                }
-            }
-        }
-        paths
     }
 }
 
@@ -80,18 +66,43 @@ impl Category for ElectronApps {
             requires_sudo: false,
         }
     }
-    fn target_paths(&self) -> Vec<PathBuf> {
-        let base = expand_home("~/Library/Application Support");
-        ELECTRON_APPS
+    fn target_paths(&self) -> Vec<PathBuf> { vec![] }
+
+    fn scan(&self) -> ScanProgress {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let base = format!("{home}/Library/Application Support");
+        let dirs: Vec<String> = ELECTRON_APPS
             .iter()
             .flat_map(|app| {
                 vec![
-                    base.join(app).join("Cache"),
-                    base.join(app).join("CachedData"),
-                    base.join(app).join("Code Cache"),
+                    format!(r#""{base}/{app}/Cache""#),
+                    format!(r#""{base}/{app}/CachedData""#),
+                    format!(r#""{base}/{app}/Code Cache""#),
+                    format!(r#""{base}/{app}/GPUCache""#),
                 ]
             })
-            .filter(|p| p.exists())
-            .collect()
+            .collect();
+        let cmd = format!(
+            "du -sk -- {} 2>/dev/null | awk '{{s+=$1}} END {{print s}}'",
+            dirs.join(" ")
+        );
+        let out = std::process::Command::new("sh")
+            .args(["-c", &cmd])
+            .output()
+            .unwrap_or_else(|_| std::process::Output {
+                status: std::process::ExitStatus::default(),
+                stdout: vec![],
+                stderr: vec![],
+            });
+        let kb: u64 = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0);
+        ScanProgress {
+            category_id: "electron_apps".into(),
+            size_bytes: kb * 1024,
+            file_count: 0,
+            top_paths: vec![],
+        }
     }
 }

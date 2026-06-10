@@ -1,5 +1,5 @@
 use super::{expand_home, Category};
-use crate::types::CategoryMeta;
+use crate::types::{CategoryMeta, PathEntry, ScanProgress};
 use std::path::PathBuf;
 
 pub struct SystemCache;
@@ -42,8 +42,28 @@ impl Category for JunkFiles {
             requires_sudo: false,
         }
     }
-    fn target_paths(&self) -> Vec<PathBuf> {
-        vec![expand_home("~")]
+    fn target_paths(&self) -> Vec<PathBuf> { vec![] }
+
+    fn scan(&self) -> ScanProgress {
+        let junk = find_junk_files();
+        let total_bytes: u64 = junk
+            .iter()
+            .filter_map(|p| p.metadata().ok())
+            .map(|m| m.len())
+            .sum();
+        ScanProgress {
+            category_id: "junk_files".into(),
+            size_bytes: total_bytes,
+            file_count: junk.len() as u64,
+            top_paths: junk
+                .iter()
+                .take(50)
+                .map(|p| PathEntry {
+                    path: p.display().to_string(),
+                    size_bytes: p.metadata().map(|m| m.len()).unwrap_or(0),
+                })
+                .collect(),
+        }
     }
 }
 
