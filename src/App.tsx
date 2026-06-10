@@ -1,9 +1,15 @@
-function App() {
+import { useCleanStore } from "./store/cleanStore";
+import { Home } from "./pages/Home";
+import { Result } from "./pages/Result";
+import { Done } from "./pages/Done";
+
+export default function App() {
+  const page = useCleanStore((s) => s.page);
   return (
-    <div className="min-h-screen bg-mac-bg text-mac-text flex items-center justify-center">
-      <h1 className="text-2xl font-semibold">Mac Clean</h1>
+    <div className="h-screen overflow-hidden">
+      {page === "home" && <Home />}
+      {page === "result" && <Result />}
+      {page === "done" && <Done />}
     </div>
   );
 }
-
-export default App;
