@@ -48,12 +48,32 @@ impl Category for JunkFiles {
     }
 }
 
+// Directories to skip entirely during junk file scan (large or irrelevant)
+const SKIP_DIRS: &[&str] = &[
+    "node_modules", ".git", ".cargo", ".gradle", ".m2", ".pub-cache",
+    "target",          // Rust build output
+    "Library",         // covered by other categories
+    ".Trash",
+    "Applications",
+    "Movies", "Music", "Pictures",
+];
+
 pub fn find_junk_files() -> Vec<PathBuf> {
     let home = expand_home("~");
     WalkDir::new(&home)
         .follow_links(false)
-        .max_depth(6)
+        .max_depth(5)
         .into_iter()
+        .filter_entry(|e| {
+            // Skip known large/irrelevant directories
+            if e.file_type().is_dir() {
+                let name = e.file_name().to_string_lossy();
+                if SKIP_DIRS.iter().any(|s| *s == name.as_ref()) {
+                    return false;
+                }
+            }
+            true
+        })
         .filter_map(|e| e.ok())
         .filter(|e| {
             let name = e.file_name().to_string_lossy();

@@ -13,27 +13,44 @@ impl Category for AppCache {
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {
+        // Return top-level dirs only; scanner will compute size per dir
+        // Exclude electron apps (handled by ElectronApps category) and browsers
+        const EXCLUDED: &[&str] = &[
+            "Slack", "Discord", "Spotify", "Notion", "Postman",
+            "zoom.us", "Microsoft Teams", "Figma", "Linear",
+            "Google", "BraveSoftware", "Microsoft Edge",
+            "Firefox", "Mozilla",
+        ];
+
         let app_support = expand_home("~/Library/Application Support");
         let containers = expand_home("~/Library/Containers");
         let mut paths = vec![];
 
         if let Ok(entries) = std::fs::read_dir(&app_support) {
             for entry in entries.filter_map(|e| e.ok()) {
-                let cache = entry.path().join("Cache");
-                if cache.exists() {
-                    paths.push(cache);
+                let app_name = entry.file_name().to_string_lossy().to_string();
+                if EXCLUDED.iter().any(|e| app_name.starts_with(e)) {
+                    continue;
                 }
-                let caches = entry.path().join("Caches");
-                if caches.exists() {
-                    paths.push(caches);
+                // Only add if Cache or Caches subdir exists
+                for sub in &["Cache", "Caches"] {
+                    let p = entry.path().join(sub);
+                    if p.exists() {
+                        paths.push(p);
+                        break; // don't add both Cache and Caches for same app
+                    }
                 }
             }
         }
+        // Containers: limit to first 50 to avoid runaway scans
         if let Ok(entries) = std::fs::read_dir(&containers) {
+            let mut count = 0;
             for entry in entries.filter_map(|e| e.ok()) {
+                if count >= 50 { break; }
                 let p = entry.path().join("Data/Library/Caches");
                 if p.exists() {
                     paths.push(p);
+                    count += 1;
                 }
             }
         }

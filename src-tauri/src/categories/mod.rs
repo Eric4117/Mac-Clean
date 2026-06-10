@@ -41,11 +41,16 @@ pub fn dir_size(path: &Path) -> (u64, u64) {
     if !path.exists() {
         return (0, 0);
     }
+    // Cap at 200k files per directory to prevent runaway scans
+    const MAX_FILES: u64 = 200_000;
     for entry in walkdir::WalkDir::new(path)
         .follow_links(false)
         .into_iter()
         .filter_map(|e| e.ok())
     {
+        if file_count >= MAX_FILES {
+            break;
+        }
         if entry.file_type().is_file() {
             if let Ok(meta) = entry.metadata() {
                 total_bytes += meta.len();
