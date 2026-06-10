@@ -10,6 +10,8 @@ impl Category for SystemCache {
             name: "系统缓存".into(),
             group: "系统 & 日志".into(),
             requires_sudo: false,
+            risky: false,
+            risk_note: None,
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {
@@ -25,6 +27,8 @@ impl Category for SavedState {
             name: "应用保存状态".into(),
             group: "系统 & 日志".into(),
             requires_sudo: false,
+            risky: true,
+            risk_note: Some("清理后 App 窗口位置和恢复状态将丢失".into()),
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {
@@ -40,6 +44,8 @@ impl Category for JunkFiles {
             name: "垃圾文件 (.DS_Store)".into(),
             group: "系统 & 日志".into(),
             requires_sudo: false,
+            risky: false,
+            risk_note: None,
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> { vec![] }
@@ -55,15 +61,21 @@ impl Category for JunkFiles {
             category_id: "junk_files".into(),
             size_bytes: total_bytes,
             file_count: junk.len() as u64,
-            top_paths: junk
-                .iter()
-                .take(50)
-                .map(|p| PathEntry {
-                    path: p.display().to_string(),
-                    size_bytes: p.metadata().map(|m| m.len()).unwrap_or(0),
-                })
-                .collect(),
+            top_paths: vec![],
         }
+    }
+
+    fn detail(&self) -> Vec<PathEntry> {
+        let mut entries: Vec<PathEntry> = find_junk_files()
+            .iter()
+            .map(|p| PathEntry {
+                path: p.display().to_string(),
+                size_bytes: p.metadata().map(|m| m.len()).unwrap_or(0),
+            })
+            .collect();
+        entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+        entries.truncate(50);
+        entries
     }
 }
 

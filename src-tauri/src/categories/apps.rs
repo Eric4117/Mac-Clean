@@ -1,6 +1,13 @@
-use super::{run_timed_sh, shell_quote, Category};
-use crate::types::{CategoryMeta, ScanProgress};
+use super::{expand_home, Category};
+use crate::types::CategoryMeta;
 use std::path::PathBuf;
+
+const EXCLUDED: &[&str] = &[
+    "Slack", "Discord", "Spotify", "Notion", "Postman",
+    "zoom.us", "Microsoft Teams", "Figma", "Linear",
+    "Google", "BraveSoftware", "Microsoft Edge", "Firefox", "Mozilla",
+    "Code", "Cursor",
+];
 
 pub struct AppCache;
 impl Category for AppCache {
@@ -10,28 +17,38 @@ impl Category for AppCache {
             name: "应用缓存".into(),
             group: "应用缓存".into(),
             requires_sudo: false,
+            risky: false,
+            risk_note: None,
         }
     }
-    fn target_paths(&self) -> Vec<PathBuf> { vec![] }
-
-    fn scan(&self) -> ScanProgress {
-        let home = std::env::var("HOME").unwrap_or_default();
-        // Single glob-based du: list Cache/Caches dirs for all apps, run in parallel.
-        let cmd = format!(
-            r#"ls -1d {h}/Library/Application\ Support/*/Cache \
-                         {h}/Library/Application\ Support/*/Caches \
-                         {h}/Library/Containers/*/Data/Library/Caches \
-                         2>/dev/null | head -200 | \
-               xargs -P4 du -sk 2>/dev/null | awk '{{s+=$1}} END {{print s+0}}'"#,
-            h = shell_quote(&home)
-        );
-        let kb = run_timed_sh(&cmd, 10).unwrap_or(0);
-        ScanProgress {
-            category_id: "app_cache".into(),
-            size_bytes: kb * 1024,
-            file_count: 0,
-            top_paths: vec![],
+    // Enumerate per-app Cache(s) dirs in Rust; default scan() runs one du over all.
+    fn target_paths(&self) -> Vec<PathBuf> {
+        let mut paths = vec![];
+        let app_support = expand_home("~/Library/Application Support");
+        if let Ok(entries) = std::fs::read_dir(&app_support) {
+            for e in entries.filter_map(|e| e.ok()) {
+                let name = e.file_name().to_string_lossy().to_string();
+                if EXCLUDED.iter().any(|x| name.starts_with(x)) {
+                    continue;
+                }
+                for sub in ["Cache", "Caches", "Code Cache", "GPUCache"] {
+                    let p = e.path().join(sub);
+                    if p.exists() {
+                        paths.push(p);
+                    }
+                }
+            }
         }
+        let containers = expand_home("~/Library/Containers");
+        if let Ok(entries) = std::fs::read_dir(&containers) {
+            for e in entries.filter_map(|e| e.ok()) {
+                let p = e.path().join("Data/Library/Caches");
+                if p.exists() {
+                    paths.push(p);
+                }
+            }
+        }
+        paths
     }
 }
 
@@ -48,46 +65,21 @@ impl Category for ElectronApps {
             name: "Electron 应用缓存".into(),
             group: "应用缓存".into(),
             requires_sudo: false,
+            risky: false,
+            risk_note: None,
         }
     }
-    fn target_paths(&self) -> Vec<PathBuf> { vec![] }
-
-    fn scan(&self) -> ScanProgress {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let base = format!("{home}/Library/Application Support");
-        let dirs: Vec<String> = ELECTRON_APPS
-            .iter()
-            .flat_map(|app| {
-                vec![
-                    format!("{base}/{app}/Cache"),
-                    format!("{base}/{app}/CachedData"),
-                    format!("{base}/{app}/Code Cache"),
-                    format!("{base}/{app}/GPUCache"),
-                ]
-            })
-            .filter(|p| std::path::Path::new(p).exists())
-            .map(|p| shell_quote(&p))
-            .collect();
-
-        if dirs.is_empty() {
-            return ScanProgress {
-                category_id: "electron_apps".into(),
-                size_bytes: 0,
-                file_count: 0,
-                top_paths: vec![],
-            };
+    fn target_paths(&self) -> Vec<PathBuf> {
+        let base = expand_home("~/Library/Application Support");
+        let mut paths = vec![];
+        for app in ELECTRON_APPS {
+            for sub in ["Cache", "CachedData", "Code Cache", "GPUCache"] {
+                let p = base.join(app).join(sub);
+                if p.exists() {
+                    paths.push(p);
+                }
+            }
         }
-
-        let cmd = format!(
-            "du -sk -- {} 2>/dev/null | awk '{{s+=$1}} END {{print s+0}}'",
-            dirs.join(" ")
-        );
-        let kb = run_timed_sh(&cmd, 8).unwrap_or(0);
-        ScanProgress {
-            category_id: "electron_apps".into(),
-            size_bytes: kb * 1024,
-            file_count: 0,
-            top_paths: vec![],
-        }
+        paths
     }
 }

@@ -10,6 +10,8 @@ impl Category for UserLogs {
             name: "用户日志".into(),
             group: "系统 & 日志".into(),
             requires_sudo: false,
+            risky: true,
+            risk_note: Some("清理后历史排错日志将不可查".into()),
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {
@@ -25,6 +27,8 @@ impl Category for SystemLogs {
             name: "系统日志".into(),
             group: "系统 & 日志".into(),
             requires_sudo: true,
+            risky: true,
+            risk_note: Some("系统排障历史将丢失，需管理员授权".into()),
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {
@@ -40,6 +44,8 @@ impl Category for CrashReports {
             name: "崩溃报告".into(),
             group: "系统 & 日志".into(),
             requires_sudo: false,
+            risky: false,
+            risk_note: None,
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {
@@ -55,6 +61,8 @@ impl Category for TmpFiles {
             name: "临时文件".into(),
             group: "系统 & 日志".into(),
             requires_sudo: true,
+            risky: true,
+            risk_note: Some("运行中程序可能正在使用 /tmp 下文件，需管理员授权".into()),
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {

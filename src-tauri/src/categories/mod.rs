@@ -20,6 +20,21 @@ pub trait Category: Send + Sync {
     fn scan(&self) -> ScanProgress {
         scan_paths(&self.meta().id, &self.target_paths())
     }
+
+    /// On-demand detailed breakdown (top entries by size), computed when the
+    /// user expands a category.
+    ///   - single target dir → list its children
+    ///   - multiple targets   → list each target's own size
+    fn detail(&self) -> Vec<PathEntry> {
+        let paths = self.target_paths();
+        let mut entries = if paths.len() == 1 {
+            top_entries(&paths[0], 50)
+        } else {
+            du_entries(&paths)
+        };
+        entries.truncate(50);
+        entries
+    }
 }
 
 pub fn expand_home(path: &str) -> PathBuf {
@@ -39,33 +54,33 @@ pub fn binary_exists(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Compute directory size using parallel du on immediate children.
+/// Total size (bytes) of the given paths via a SINGLE `du -sk` process.
 ///
-/// Algorithm:
-///   1. List immediate children of the directory (capped at 150 entries)
-///   2. Run `du -sk` on each child in parallel (4 workers via xargs -P4)
-///   3. Sum results
-///
-/// Why this beats `du -sk <root>`:
-///   - Parallelism: SSD handles concurrent reads well → ~4x faster
-///   - Granular timeout: one slow subtree doesn't block the rest
-///   - If the directory itself is small but deep, we skip the deep parts
-pub fn dir_size(path: &Path) -> (u64, u64) {
-    if !path.exists() {
-        return (0, 0);
+/// Design notes (learned the hard way):
+///   - One `du` process per category. NO `xargs -P` fan-out — running 30
+///     categories × 4 workers = 120 concurrent du processes thrashes the SSD
+///     and makes everything dramatically slower (looks like a hang).
+///   - `du -sk -- p1 p2 ...` accepts many paths and prints one line each;
+///     awk sums them. Paths are shell-quoted to survive spaces.
+///   - Hard per-process timeout so a pathological dir can't stall forever.
+pub fn du_sum(paths: &[PathBuf], timeout_secs: u64) -> u64 {
+    let existing: Vec<String> = paths
+        .iter()
+        .filter(|p| p.exists())
+        .map(|p| shell_quote(&p.display().to_string()))
+        .collect();
+    if existing.is_empty() {
+        return 0;
     }
-    let p = path.display().to_string();
-    // List direct children (files + dirs), pass to 4 parallel du workers.
-    // `head -150` caps work; `2>/dev/null` silences permission errors.
     let cmd = format!(
-        r#"ls -1A {q} 2>/dev/null | head -150 | \
-           xargs -I{{}} -P4 du -sk -- {q}/{{}} 2>/dev/null | \
-           awk '{{s+=$1}} END {{print s+0}}'"#,
-        q = shell_quote(&p)
+        "du -sk -- {} 2>/dev/null | awk '{{s+=$1}} END {{print s+0}}'",
+        existing.join(" ")
     );
-    run_timed_sh(&cmd, 8)
-        .map(|kb| (kb * 1024, 0))
-        .unwrap_or((0, 0))
+    run_timed_sh(&cmd, timeout_secs).map(|kb| kb * 1024).unwrap_or(0)
+}
+
+pub fn dir_size(path: &Path) -> (u64, u64) {
+    (du_sum(std::slice::from_ref(&path.to_path_buf()), 12), 0)
 }
 
 /// Run a shell command with a hard wall-clock timeout.
@@ -105,16 +120,17 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// Top N direct children by size, using `du -sk path/*` (one syscall, very fast).
+/// Top N direct children by size, using `du -sk 'path'/*` (space-safe).
 pub fn top_entries(path: &Path, limit: usize) -> Vec<PathEntry> {
     if !path.exists() {
         return vec![];
     }
-    // du -sk on each direct child — macOS getattrlistbulk makes this fast
-    let pattern = format!("{}/*", path.display());
-    let out = std::process::Command::new("sh")
-        .args(["-c", &format!("du -sk -- {}  2>/dev/null", &pattern)])
-        .output();
+    // Quote the dir so spaces survive; `/*` glob expands to direct children.
+    let cmd = format!(
+        "du -sk -- {}/* 2>/dev/null",
+        shell_quote(&path.display().to_string())
+    );
+    let out = std::process::Command::new("sh").args(["-c", &cmd]).output();
     let Ok(out) = out else { return vec![] };
     let stdout = String::from_utf8_lossy(&out.stdout);
 
@@ -133,22 +149,40 @@ pub fn top_entries(path: &Path, limit: usize) -> Vec<PathEntry> {
     entries
 }
 
-/// Initial scan: only compute total size (no top_entries to avoid hundreds of du calls).
+/// Per-path sizes via a single `du -sk -- p1 p2 ...` call (one line per path).
+pub fn du_entries(paths: &[PathBuf]) -> Vec<PathEntry> {
+    let existing: Vec<String> = paths
+        .iter()
+        .filter(|p| p.exists())
+        .map(|p| shell_quote(&p.display().to_string()))
+        .collect();
+    if existing.is_empty() {
+        return vec![];
+    }
+    let cmd = format!("du -sk -- {} 2>/dev/null", existing.join(" "));
+    let out = std::process::Command::new("sh").args(["-c", &cmd]).output();
+    let Ok(out) = out else { return vec![] };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut entries: Vec<PathEntry> = stdout
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(2, '\t');
+            let kb: u64 = parts.next()?.trim().parse().ok()?;
+            let p = parts.next()?.trim().to_string();
+            Some(PathEntry { path: p, size_bytes: kb * 1024 })
+        })
+        .filter(|e| e.size_bytes > 0)
+        .collect();
+    entries.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    entries
+}
+
+/// Initial scan: total size only, via a single du process over all paths.
 /// Top entries are fetched on demand when the user expands a category.
 pub fn scan_paths(category_id: &str, paths: &[PathBuf]) -> ScanProgress {
-    let mut total_bytes = 0u64;
-
-    for path in paths {
-        if !path.exists() {
-            continue;
-        }
-        let (bytes, _) = dir_size(path);
-        total_bytes += bytes;
-    }
-
     ScanProgress {
         category_id: category_id.to_string(),
-        size_bytes: total_bytes,
+        size_bytes: du_sum(paths, 12),
         file_count: 0,
         top_paths: vec![],
     }
@@ -172,6 +206,7 @@ pub fn all_categories() -> Vec<Box<dyn Category>> {
         Box::new(browsers::ArcCache),
         Box::new(browsers::EdgeCache),
         Box::new(dev_apple::XcodeCache),
+        Box::new(dev_apple::XcodeDeviceSupport),
         Box::new(dev_apple::SwiftPmCache),
         Box::new(dev_apple::CocoaPodsCache),
         Box::new(dev_pkgmgr::HomebrewCache),

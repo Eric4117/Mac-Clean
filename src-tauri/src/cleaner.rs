@@ -1,8 +1,11 @@
-use crate::categories::{all_categories, dir_size, expand_home};
+use crate::categories::{all_categories, dir_size};
+use crate::categories::dev_other::find_dmg_files;
 use crate::categories::system::find_junk_files;
 use crate::types::{CleanRequest, CleanResult};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tauri::{AppHandle, Emitter};
 
 const FORBIDDEN_PREFIXES: &[&str] = &[
     "/System", "/usr", "/bin", "/sbin", "/private/etc",
@@ -85,8 +88,17 @@ fn shell_escape(s: String) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+#[derive(Clone, Serialize)]
+struct CleanProgress {
+    path: String,
+    size_bytes: u64,
+    category_name: String,
+    cleaned_count: u64,
+    cleaned_size_bytes: u64,
+}
+
 #[tauri::command]
-pub fn clean_selected(request: CleanRequest) -> CleanResult {
+pub async fn clean_selected(app: AppHandle, request: CleanRequest) -> CleanResult {
     let categories = all_categories();
     let cat_map: std::collections::HashMap<String, &dyn crate::categories::Category> = categories
         .iter()
@@ -99,16 +111,34 @@ pub fn clean_selected(request: CleanRequest) -> CleanResult {
     let mut errors = vec![];
     let mut sudo_paths: Vec<PathBuf> = vec![];
 
+    macro_rules! emit_progress {
+        ($path:expr, $size:expr, $cat_name:expr) => {
+            let _ = app.emit("clean-progress", CleanProgress {
+                path: $path.to_string(),
+                size_bytes: $size,
+                category_name: $cat_name.to_string(),
+                cleaned_count,
+                cleaned_size_bytes: cleaned_size,
+            });
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+    }
+
     for cat_id in &request.categories {
         let Some(cat) = cat_map.get(cat_id.as_str()) else {
             continue;
         };
         let meta = cat.meta();
+        let cat_name = meta.name.clone();
 
         if meta.id == "junk_files" {
             for p in find_junk_files() {
                 match delete_path(&p) {
-                    Ok(size) => { cleaned_size += size; cleaned_count += 1; }
+                    Ok(size) => {
+                        cleaned_size += size;
+                        cleaned_count += 1;
+                        emit_progress!(p.display(), size, &cat_name);
+                    }
                     Err(e) => errors.push(e),
                 }
             }
@@ -116,16 +146,14 @@ pub fn clean_selected(request: CleanRequest) -> CleanResult {
         }
 
         if meta.id == "dmg_files" {
-            let downloads = expand_home("~/Downloads");
-            if let Ok(entries) = std::fs::read_dir(&downloads) {
-                for entry in entries.filter_map(|e| e.ok()) {
-                    let p = entry.path();
-                    if p.extension().map(|e| e == "dmg").unwrap_or(false) {
-                        match delete_path(&p) {
-                            Ok(size) => { cleaned_size += size; cleaned_count += 1; }
-                            Err(e) => errors.push(e),
-                        }
+            for p in find_dmg_files() {
+                match delete_path(&p) {
+                    Ok(size) => {
+                        cleaned_size += size;
+                        cleaned_count += 1;
+                        emit_progress!(p.display(), size, &cat_name);
                     }
+                    Err(e) => errors.push(e),
                 }
             }
             continue;
@@ -138,15 +166,25 @@ pub fn clean_selected(request: CleanRequest) -> CleanResult {
 
         for path in cat.target_paths() {
             match delete_path(&path) {
-                Ok(size) => { cleaned_size += size; cleaned_count += 1; }
+                Ok(size) => {
+                    cleaned_size += size;
+                    cleaned_count += 1;
+                    emit_progress!(path.display(), size, &cat_name);
+                }
                 Err(e) => errors.push(e),
             }
         }
     }
 
     if !sudo_paths.is_empty() {
+        emit_progress!("正在请求管理员权限...", 0u64, "系统文件");
         match sudo_delete(&sudo_paths) {
-            Ok(()) => {}
+            Ok(()) => {
+                for p in &sudo_paths {
+                    cleaned_count += 1;
+                    emit_progress!(p.display(), 0u64, "系统文件 (sudo)");
+                }
+            }
             Err(e) => {
                 if e.contains("User canceled") || e.contains("-128") {
                     skipped.push("sudo 授权已取消".to_string());

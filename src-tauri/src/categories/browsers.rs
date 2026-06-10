@@ -12,6 +12,8 @@ macro_rules! browser_category {
                     name: $label.into(),
                     group: "浏览器".into(),
                     requires_sudo: false,
+                    risky: false,
+                    risk_note: None,
                 }
             }
             fn target_paths(&self) -> Vec<PathBuf> {

@@ -6,6 +6,12 @@ pub struct CategoryMeta {
     pub name: String,
     pub group: String,
     pub requires_sudo: bool,
+    /// If true: default unchecked in result page, show caution badge.
+    /// Covers items that are safe to delete but have noticeable side effects
+    /// (e.g. window state lost, packages need re-downloading).
+    pub risky: bool,
+    /// Short warning shown under the category name when risky = true.
+    pub risk_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

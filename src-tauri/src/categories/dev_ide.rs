@@ -10,16 +10,19 @@ impl Category for VscodeCache {
             name: "VS Code / Cursor".into(),
             group: "IDE".into(),
             requires_sudo: false,
+            risky: false,
+            risk_note: None,
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {
+        // workspaceStorage 包含工作区状态/扩展数据（含 Cursor 对话历史），不是纯缓存，不清理
         vec![
             "~/Library/Application Support/Code/Cache",
             "~/Library/Application Support/Code/CachedData",
             "~/Library/Application Support/Code/CachedExtensions",
-            "~/Library/Application Support/Code/User/workspaceStorage",
             "~/Library/Application Support/Cursor/Cache",
             "~/Library/Application Support/Cursor/CachedData",
+            "~/Library/Application Support/Cursor/CachedExtensions",
         ]
         .iter()
         .map(|p| expand_home(p))
@@ -36,6 +39,8 @@ impl Category for JetbrainsCache {
             name: "JetBrains IDEs".into(),
             group: "IDE".into(),
             requires_sudo: false,
+            risky: false,
+            risk_note: None,
         }
     }
     fn target_paths(&self) -> Vec<PathBuf> {

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ScanProgress, CleanResult, DiskInfo, ScanState, AppPage } from "../types";
+import { RISKY_IDS } from "../lib/categories";
 
 interface CleanStore {
   page: AppPage;
@@ -38,7 +39,12 @@ export const useCleanStore = create<CleanStore>((set, _get) => ({
   setScanResults: (results) =>
     set({
       scanResults: Object.fromEntries(results.map((r) => [r.category_id, r])),
-      selectedCategories: new Set(results.filter((r) => r.size_bytes > 0).map((r) => r.category_id)),
+      // risky 分类默认不勾选，其余有大小的默认勾选
+      selectedCategories: new Set(
+        results
+          .filter((r) => r.size_bytes > 0 && !RISKY_IDS.has(r.category_id))
+          .map((r) => r.category_id)
+      ),
     }),
   toggleCategory: (id) =>
     set((s) => {

@@ -3,6 +3,8 @@ export interface CategoryMeta {
   name: string;
   group: string;
   requires_sudo: boolean;
+  risky: boolean;
+  risk_note?: string | null;
 }
 
 export interface PathEntry {
@@ -36,4 +38,4 @@ export interface DiskInfo {
 }
 
 export type ScanState = "idle" | "scanning" | "done";
-export type AppPage = "home" | "result" | "done";
+export type AppPage = "home" | "result" | "cleaning" | "done";

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useCleanStore } from "../store/cleanStore";
-import { cleanSelected, formatBytes } from "../lib/tauri";
+import { formatBytes } from "../lib/tauri";
 import { CategoryCard } from "../components/CategoryCard";
 import { CategoryGroup } from "../components/CategoryGroup";
 import { CleanConfirmDialog } from "../components/CleanConfirmDialog";
@@ -9,11 +9,10 @@ import { all_categories_meta } from "../lib/categories";
 export function Result() {
   const {
     scanResults, selectedCategories, toggleCategory,
-    selectAll, deselectAll, setCleanResult, setPage,
+    selectAll, deselectAll, setPage,
   } = useCleanStore();
 
   const [showConfirm, setShowConfirm] = useState(false);
-  const [cleaning, setCleaning] = useState(false);
 
   const selectedList = Array.from(selectedCategories);
   const totalBytes = selectedList.reduce((s, id) => s + (scanResults[id]?.size_bytes ?? 0), 0);
@@ -27,18 +26,9 @@ export function Result() {
     return acc;
   }, {});
 
-  async function handleClean() {
+  function handleClean() {
     setShowConfirm(false);
-    setCleaning(true);
-    try {
-      const result = await cleanSelected(selectedList);
-      setCleanResult(result);
-      setPage("done");
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setCleaning(false);
-    }
+    setPage("cleaning");
   }
 
   return (
@@ -84,6 +74,8 @@ export function Result() {
                   id={cat.id}
                   name={cat.name}
                   requiresSudo={cat.requires_sudo}
+                  risky={cat.risky}
+                  riskNote={cat.risk_note}
                   state="done"
                   result={scanResults[cat.id]}
                   showCheckbox
@@ -100,11 +92,11 @@ export function Result() {
       <div className="px-4 py-3 bg-white border-t border-[var(--color-mac-border)]">
         <button
           onClick={() => setShowConfirm(true)}
-          disabled={selectedList.length === 0 || cleaning}
+          disabled={selectedList.length === 0}
           className="w-full py-2.5 rounded-xl bg-[#ff3b30] hover:bg-[#d93026] text-white font-semibold
                      text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          {cleaning ? "清理中…" : `清理所选 ${selectedList.length > 0 ? formatBytes(totalBytes) : ""}`}
+          {`清理所选 ${selectedList.length > 0 ? formatBytes(totalBytes) : ""}`}
         </button>
       </div>
 

@@ -1,9 +1,9 @@
 import { useState } from "react";
 import * as Checkbox from "@radix-ui/react-checkbox";
-import { Check, Lock, ChevronDown, ChevronRight } from "lucide-react";
-import { formatBytes } from "../lib/tauri";
+import { Check, Lock, ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
+import { formatBytes, scanCategoryDetail } from "../lib/tauri";
 import { FileTree } from "./FileTree";
-import type { ScanProgress } from "../types";
+import type { ScanProgress, PathEntry } from "../types";
 
 type CardState = "idle" | "scanning" | "done";
 
@@ -45,6 +45,8 @@ interface Props {
   id: string;
   name: string;
   requiresSudo: boolean;
+  risky?: boolean;
+  riskNote?: string | null;
   state: CardState;
   result?: ScanProgress;
   checked?: boolean;
@@ -53,21 +55,40 @@ interface Props {
 }
 
 export function CategoryCard({
-  id, name, requiresSudo, state, result,
-  checked, onCheckedChange, showCheckbox = false,
+  id, name, requiresSudo, risky = false, riskNote,
+  state, result, checked, onCheckedChange, showCheckbox = false,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<PathEntry[] | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
   const hasData = state === "done" && result && result.size_bytes > 0;
   const isEmpty = state === "done" && result && result.size_bytes === 0;
   const isScanning = state === "scanning";
   const desc = DESCRIPTIONS[id] ?? "";
+
+  async function toggleOpen() {
+    if (!hasData) return;
+    const next = !open;
+    setOpen(next);
+    if (next && detail === null && !loadingDetail) {
+      setLoadingDetail(true);
+      try {
+        setDetail(await scanCategoryDetail(id));
+      } catch (e) {
+        console.error(e);
+        setDetail([]);
+      } finally {
+        setLoadingDetail(false);
+      }
+    }
+  }
 
   return (
     <div className="border-b border-[var(--color-mac-border)] last:border-b-0">
       {/* Main row */}
       <div
         className="flex items-center gap-3 px-4 py-3 hover:bg-[#f0f0f5] transition-colors cursor-default"
-        onClick={() => hasData && setOpen((v) => !v)}
+        onClick={toggleOpen}
       >
         {/* Checkbox (result page only) */}
         {showCheckbox && (
@@ -102,8 +123,18 @@ export function CategoryCard({
           <div className="flex items-center gap-1.5">
             <span className="text-sm font-medium text-[var(--color-mac-text)]">{name}</span>
             {requiresSudo && <Lock size={10} className="text-[var(--color-mac-secondary)]" />}
+            {risky && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full
+                               bg-[#fff3cd] text-[#856404] font-medium shrink-0">
+                <TriangleAlert size={9} />
+                有副作用
+              </span>
+            )}
           </div>
-          {desc && (
+          {risky && riskNote && (
+            <p className="text-xs text-[#856404] mt-0.5 truncate">{riskNote}</p>
+          )}
+          {!risky && desc && (
             <p className="text-xs text-[var(--color-mac-secondary)] mt-0.5 truncate">{desc}</p>
           )}
         </div>
@@ -126,10 +157,23 @@ export function CategoryCard({
         </div>
       </div>
 
-      {/* Expanded file tree */}
-      {open && result && result.top_paths.length > 0 && (
+      {/* Expanded file tree (loaded on demand) */}
+      {open && (
         <div className="bg-[#fafafa] border-t border-[var(--color-mac-border)]">
-          <FileTree entries={result.top_paths} maxVisible={8} />
+          {loadingDetail && (
+            <div className="flex items-center gap-2 px-8 py-3 text-xs text-[var(--color-mac-secondary)]">
+              <div className="w-3 h-3 rounded-full border-2 border-[var(--color-mac-blue)] border-t-transparent animate-spin" />
+              正在加载详情…
+            </div>
+          )}
+          {!loadingDetail && detail && detail.length > 0 && (
+            <FileTree entries={detail} maxVisible={8} />
+          )}
+          {!loadingDetail && detail && detail.length === 0 && (
+            <div className="px-8 py-3 text-xs text-[var(--color-mac-secondary)]">
+              无法列出详细项目
+            </div>
+          )}
         </div>
       )}
     </div>

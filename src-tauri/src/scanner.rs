@@ -1,30 +1,71 @@
 use crate::categories::all_categories;
-use crate::types::{DiskInfo, ScanSummary};
+use crate::types::{DiskInfo, PathEntry, ScanProgress, ScanSummary};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+
+/// Hard ceiling for the whole scan. If exceeded, we emit whatever finished
+/// and mark the rest as 0 so the UI never stays stuck on "扫描中".
+const SCAN_DEADLINE_SECS: u64 = 25;
+
+/// Max concurrent `du` processes. Too many → SSD thrash → everything stalls.
+const MAX_CONCURRENCY: usize = 4;
 
 #[tauri::command]
 pub async fn scan_all(app: AppHandle) -> Result<ScanSummary, String> {
+    let scan_start = Instant::now();
     let categories = all_categories();
     let mut join_set = JoinSet::new();
+    let sem = Arc::new(Semaphore::new(MAX_CONCURRENCY));
 
     for cat in categories {
         if !cat.is_available() {
             continue;
         }
         let app_clone = app.clone();
+        let sem = sem.clone();
 
-        join_set.spawn(tokio::task::spawn_blocking(move || {
-            let progress = cat.scan();
+        join_set.spawn(async move {
+            // Limit how many du processes run at once.
+            let _permit = sem.acquire_owned().await.ok()?;
+            let progress = tokio::task::spawn_blocking(move || cat.scan())
+                .await
+                .ok()?;
             let _ = app_clone.emit("scan_progress", &progress);
             Some(progress)
-        }));
+        });
     }
 
-    let mut results = vec![];
-    while let Some(res) = join_set.join_next().await {
-        if let Ok(Ok(Some(progress))) = res {
-            results.push(progress);
+    let mut results: Vec<ScanProgress> = vec![];
+    let deadline = Duration::from_secs(SCAN_DEADLINE_SECS);
+
+    loop {
+        let remaining = match deadline.checked_sub(scan_start.elapsed()) {
+            Some(r) if !r.is_zero() => r,
+            _ => {
+                eprintln!("[scan] GLOBAL TIMEOUT — aborting remaining tasks");
+                join_set.abort_all();
+                break;
+            }
+        };
+
+        match tokio::time::timeout(remaining, join_set.join_next()).await {
+            // Timed out waiting → abort the rest
+            Err(_) => {
+                eprintln!("[scan] GLOBAL TIMEOUT — aborting remaining tasks");
+                join_set.abort_all();
+                break;
+            }
+            // All tasks finished
+            Ok(None) => break,
+            // One task finished
+            Ok(Some(joined)) => {
+                if let Ok(Some(progress)) = joined {
+                    results.push(progress);
+                }
+            }
         }
     }
 
@@ -38,13 +79,26 @@ pub async fn scan_all(app: AppHandle) -> Result<ScanSummary, String> {
     Ok(summary)
 }
 
+/// On-demand detailed breakdown for one category (when the user expands it).
+#[tauri::command]
+pub async fn scan_category_detail(category_id: String) -> Result<Vec<PathEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        all_categories()
+            .into_iter()
+            .find(|c| c.meta().id == category_id)
+            .map(|c| c.detail())
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn get_disk_info() -> Result<DiskInfo, String> {
     // system_profiler matches macOS "储存空间" panel exactly.
     if let Some(info) = disk_info_via_system_profiler() {
         return Ok(info);
     }
-    // Fallback: df -k /
     disk_info_via_df()
 }
 
@@ -92,7 +146,6 @@ fn disk_info_via_system_profiler() -> Option<DiskInfo> {
     };
     let available_bytes = vol["free_space_in_bytes"].as_u64().unwrap_or(0);
 
-    eprintln!("[disk_info] system_profiler OK: total={total_bytes} avail={available_bytes}");
     Some(DiskInfo {
         total_bytes,
         used_bytes: total_bytes.saturating_sub(available_bytes),
