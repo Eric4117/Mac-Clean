@@ -37,7 +37,7 @@ export function Done() {
             <p className="text-yellow-400">{cleanResult.skipped.join(", ")}</p>
           )}
           {cleanResult.errors.length > 0 && (
-            <p className="text-[var(--color-mac-secondary)]">{cleanResult.errors.length} 个操作跳过</p>
+            <p className="text-[var(--color-mac-secondary)]">{cleanResult.errors.length} 个操作失败</p>
           )}
         </div>
       )}
