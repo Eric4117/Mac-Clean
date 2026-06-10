@@ -40,36 +40,76 @@ pub async fn scan_all(app: AppHandle) -> Result<ScanSummary, String> {
 
 #[tauri::command]
 pub fn get_disk_info() -> Result<DiskInfo, String> {
-    // Use diskutil to match macOS "储存空间" panel (Container layer, not APFS volume).
+    // Try diskutil first — matches macOS "储存空间" panel exactly.
+    if let Some(info) = disk_info_via_diskutil() {
+        return Ok(info);
+    }
+    // Fallback: df -k /
+    disk_info_via_df()
+}
+
+fn disk_info_via_diskutil() -> Option<DiskInfo> {
     let output = std::process::Command::new("diskutil")
         .args(["info", "/"])
         .output()
-        .map_err(|e| e.to_string())?;
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut total_bytes: u64 = 0;
     let mut available_bytes: u64 = 0;
 
     for line in stdout.lines() {
-        if line.contains("Container Total Space") {
-            if let Some(b) = parse_diskutil_bytes(line) {
-                total_bytes = b;
+        if line.contains("Container Total Space") || line.contains("Disk Size") {
+            if total_bytes == 0 {
+                if let Some(b) = parse_diskutil_bytes(line) {
+                    total_bytes = b;
+                }
             }
-        } else if line.contains("Container Free Space") {
-            if let Some(b) = parse_diskutil_bytes(line) {
-                available_bytes = b;
+        } else if line.contains("Container Free Space") || line.contains("Volume Free Space") {
+            if available_bytes == 0 {
+                if let Some(b) = parse_diskutil_bytes(line) {
+                    available_bytes = b;
+                }
             }
         }
     }
 
     if total_bytes == 0 {
-        return Err("diskutil parse error: Container Total Space not found".into());
+        return None;
     }
 
-    Ok(DiskInfo {
+    Some(DiskInfo {
         total_bytes,
         used_bytes: total_bytes.saturating_sub(available_bytes),
         available_bytes,
+    })
+}
+
+fn disk_info_via_df() -> Result<DiskInfo, String> {
+    let output = std::process::Command::new("df")
+        .args(["-k", "/"])
+        .output()
+        .map_err(|e| e.to_string())?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.lines().nth(1).ok_or("df parse error")?;
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() < 4 {
+        return Err("df parse error: not enough columns".into());
+    }
+
+    let total_kb: u64 = parts[1].parse().unwrap_or(0);
+    let used_kb: u64 = parts[2].parse().unwrap_or(0);
+    let avail_kb: u64 = parts[3].parse().unwrap_or(0);
+
+    Ok(DiskInfo {
+        total_bytes: total_kb * 1024,
+        used_bytes: used_kb * 1024,
+        available_bytes: avail_kb * 1024,
     })
 }
 
@@ -79,5 +119,7 @@ fn parse_diskutil_bytes(line: &str) -> Option<u64> {
     let start = line.find('(')?;
     let rest = &line[start + 1..];
     let end = rest.find(" Bytes")?;
-    rest[..end].trim().parse().ok()
+    // Strip commas in case locale formats numbers like "494,384,795,648"
+    let num_str = rest[..end].trim().replace(',', "");
+    num_str.parse().ok()
 }
