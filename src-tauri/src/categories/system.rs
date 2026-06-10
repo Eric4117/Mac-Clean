@@ -69,11 +69,12 @@ impl Category for JunkFiles {
 
 pub fn find_junk_files() -> Vec<PathBuf> {
     let home = expand_home("~");
-    // Use system `find` with prune for known large dirs — much faster than walkdir
+    // Prune known-large dirs to keep find fast
     let prune_dirs = [
         "node_modules", ".git", ".cargo", ".gradle", ".m2",
         "target", "Library", ".Trash", "Applications",
         "Movies", "Music", "Pictures", ".pub-cache",
+        ".venv", "venv", "__pycache__", ".tox",
     ];
     let prune_expr: Vec<String> = prune_dirs
         .iter()
@@ -81,23 +82,47 @@ pub fn find_junk_files() -> Vec<PathBuf> {
         .collect();
     let names = r#"\( -name ".DS_Store" -o -name "__MACOSX" -o -name "Thumbs.db" \)"#;
     let cmd = format!(
-        "find {} {} {} -print 2>/dev/null | head -500",
+        "find {} -maxdepth 6 {} {} -print 2>/dev/null | head -300",
         shell_quote(home.display().to_string()),
         prune_expr.join(" "),
         names
     );
-    let out = std::process::Command::new("sh")
+
+    let mut child = match std::process::Command::new("sh")
         .args(["-c", &cmd])
-        .output()
-        .unwrap_or_else(|_| std::process::Output {
-            status: std::process::ExitStatus::default(),
-            stdout: vec![],
-            stderr: vec![],
-        });
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(PathBuf::from)
-        .collect()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return vec![],
+    };
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return vec![];
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                return vec![];
+            }
+        }
+    }
+    match child.wait_with_output() {
+        Ok(out) => String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(PathBuf::from)
+            .collect(),
+        Err(_) => vec![],
+    }
 }
 
 fn shell_quote(s: String) -> String {

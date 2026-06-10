@@ -52,29 +52,47 @@ pub fn get_disk_info() -> Result<DiskInfo, String> {
 fn disk_info_via_system_profiler() -> Option<DiskInfo> {
     let output = std::process::Command::new("system_profiler")
         .args(["SPStorageDataType", "-json"])
+        .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
 
-    if !output.status.success() {
-        return None;
-    }
+    // Note: system_profiler may exit non-zero on some macOS versions; don't check status.
+    let json: serde_json::Value = match serde_json::from_slice(&output.stdout) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[disk_info] system_profiler JSON parse error: {e}");
+            return None;
+        }
+    };
 
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    let volumes = json["SPStorageDataType"].as_array()?;
+    let volumes = match json["SPStorageDataType"].as_array() {
+        Some(v) => v,
+        None => {
+            eprintln!("[disk_info] system_profiler: SPStorageDataType key missing");
+            return None;
+        }
+    };
 
-    // Prefer the volume mounted at "/" or named "Macintosh HD".
-    // Fall back to the first volume that has a size_in_bytes field.
+    // Prefer volume mounted at "/" (Macintosh HD sealed snapshot).
     let vol = volumes
         .iter()
-        .find(|v| {
-            v["mount_point"].as_str() == Some("/")
-                || v["_name"].as_str() == Some("Macintosh HD")
-        })
-        .or_else(|| volumes.first())?;
+        .find(|v| v["mount_point"].as_str() == Some("/"))
+        .or_else(|| volumes.iter().find(|v| v["_name"].as_str() == Some("Macintosh HD")))
+        .or_else(|| {
+            // Pick the volume with the largest size (the main disk).
+            volumes.iter().max_by_key(|v| v["size_in_bytes"].as_u64().unwrap_or(0))
+        })?;
 
-    let total_bytes = vol["size_in_bytes"].as_u64()?;
+    let total_bytes = match vol["size_in_bytes"].as_u64() {
+        Some(v) if v > 0 => v,
+        _ => {
+            eprintln!("[disk_info] system_profiler: size_in_bytes missing or zero");
+            return None;
+        }
+    };
     let available_bytes = vol["free_space_in_bytes"].as_u64().unwrap_or(0);
 
+    eprintln!("[disk_info] system_profiler OK: total={total_bytes} avail={available_bytes}");
     Some(DiskInfo {
         total_bytes,
         used_bytes: total_bytes.saturating_sub(available_bytes),

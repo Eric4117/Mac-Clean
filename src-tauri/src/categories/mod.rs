@@ -39,20 +39,50 @@ pub fn binary_exists(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Fast directory size via macOS `du -sk`.
-/// Returns (bytes, 0) — file count not available from du but it's instant.
+/// Fast directory size via macOS `du -sk`, with a hard timeout.
+/// Returns (bytes, 0). Returns (0, 0) on timeout (e.g. millions of small files).
 pub fn dir_size(path: &Path) -> (u64, u64) {
+    dir_size_timeout(path, 5)
+}
+
+pub fn dir_size_timeout(path: &Path, timeout_secs: u64) -> (u64, u64) {
     if !path.exists() {
         return (0, 0);
     }
-    let out = std::process::Command::new("du")
-        .args(["-sk", "--", &path.display().to_string()])
-        .output()
-        .unwrap_or_else(|_| std::process::Output {
-            status: std::process::ExitStatus::default(),
-            stdout: vec![],
-            stderr: vec![],
-        });
+    let path_str = path.display().to_string();
+    let mut child = match std::process::Command::new("du")
+        .args(["-sk", "--", &path_str])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return (0, 0),
+    };
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    eprintln!("[scan] timeout ({}s): {}", timeout_secs, path_str);
+                    return (0, 0);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                return (0, 0);
+            }
+        }
+    }
+    let out = match child.wait_with_output() {
+        Ok(o) => o,
+        Err(_) => return (0, 0),
+    };
     let stdout = String::from_utf8_lossy(&out.stdout);
     let kb: u64 = stdout
         .lines()
