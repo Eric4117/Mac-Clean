@@ -1,11 +1,45 @@
 import { useState } from "react";
 import * as Checkbox from "@radix-ui/react-checkbox";
-import { Check, Lock, ChevronDown } from "lucide-react";
+import { Check, Lock, ChevronDown, ChevronRight } from "lucide-react";
 import { formatBytes } from "../lib/tauri";
 import { FileTree } from "./FileTree";
 import type { ScanProgress } from "../types";
 
 type CardState = "idle" | "scanning" | "done";
+
+// Category descriptions
+const DESCRIPTIONS: Record<string, string> = {
+  system_cache: "系统应用产生的缓存",
+  saved_state: "系统记录的应用窗口状态",
+  junk_files: "隐藏的系统垃圾文件",
+  user_logs: "应用运行产生的日志文件",
+  system_logs: "系统运行时产生的日志或报告，用于系统监控或排错",
+  crash_reports: "应用崩溃时产生的诊断文件",
+  tmp_files: "系统临时文件",
+  app_cache: "各应用产生的缓存数据",
+  electron_apps: "基于 Electron 的应用缓存",
+  browser_chrome: "Chrome 浏览器缓存",
+  browser_safari: "Safari 浏览器缓存",
+  browser_firefox: "Firefox 浏览器缓存",
+  browser_brave: "Brave 浏览器缓存",
+  browser_arc: "Arc 浏览器缓存",
+  browser_edge: "Edge 浏览器缓存",
+  xcode: "Xcode 编译产物和模拟器缓存",
+  swift_pm: "Swift 包管理器缓存",
+  cocoapods: "CocoaPods 依赖缓存",
+  homebrew: "Homebrew 安装包缓存",
+  node_cache: "npm/yarn/pnpm/bun 依赖缓存",
+  python_cache: "pip/conda/poetry 依赖缓存",
+  rust_cache: "Cargo 编译缓存",
+  java_cache: "Gradle/Maven 构建缓存",
+  flutter_cache: "Flutter/Dart 依赖缓存",
+  ruby_cache: "Ruby Gems 缓存",
+  vscode_cache: "VS Code / Cursor 编辑器缓存",
+  jetbrains_cache: "JetBrains IDE 缓存",
+  dmg_files: "下载目录中的 DMG 安装包",
+  playwright: "Playwright 测试浏览器",
+  huggingface: "HuggingFace 模型缓存",
+};
 
 interface Props {
   id: string;
@@ -15,23 +49,35 @@ interface Props {
   result?: ScanProgress;
   checked?: boolean;
   onCheckedChange?: (checked: boolean) => void;
+  showCheckbox?: boolean;
 }
 
-export function CategoryCard({ name, requiresSudo, state, result, checked, onCheckedChange }: Props) {
+export function CategoryCard({
+  id, name, requiresSudo, state, result,
+  checked, onCheckedChange, showCheckbox = false,
+}: Props) {
   const [open, setOpen] = useState(false);
   const hasData = state === "done" && result && result.size_bytes > 0;
   const isEmpty = state === "done" && result && result.size_bytes === 0;
+  const isScanning = state === "scanning";
+  const desc = DESCRIPTIONS[id] ?? "";
 
   return (
-    <div className={`rounded-xl border p-3 transition-all ${isEmpty ? "border-[var(--color-mac-border)] opacity-40" : "border-[var(--color-mac-border)] bg-[var(--color-mac-card)]"}`}>
-      <div className="flex items-start gap-2">
-        {state === "done" && onCheckedChange && (
+    <div className="border-b border-[var(--color-mac-border)] last:border-b-0">
+      {/* Main row */}
+      <div
+        className="flex items-center gap-3 px-4 py-3 hover:bg-[#f0f0f5] transition-colors cursor-default"
+        onClick={() => hasData && setOpen((v) => !v)}
+      >
+        {/* Checkbox (result page only) */}
+        {showCheckbox && (
           <Checkbox.Root
             checked={checked}
-            onCheckedChange={(v) => onCheckedChange(v === true)}
+            onCheckedChange={(v) => { onCheckedChange?.(v === true); }}
             disabled={isEmpty as boolean}
-            className="mt-0.5 w-4 h-4 rounded border border-[var(--color-mac-border)] shrink-0
-                       data-[state=checked]:bg-[var(--color-mac-blue)] data-[state=checked]:border-[var(--color-mac-blue)]
+            onClick={(e) => e.stopPropagation()}
+            className="w-4 h-4 rounded border-2 border-[var(--color-mac-blue)] shrink-0
+                       data-[state=checked]:bg-[var(--color-mac-blue)]
                        flex items-center justify-center"
           >
             <Checkbox.Indicator>
@@ -39,35 +85,68 @@ export function CategoryCard({ name, requiresSudo, state, result, checked, onChe
             </Checkbox.Indicator>
           </Checkbox.Root>
         )}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-1">
-            <div className="flex items-center gap-1 min-w-0">
-              <span className="text-sm font-medium text-[var(--color-mac-text)] truncate">{name}</span>
-              {requiresSudo && <Lock size={10} className="text-[var(--color-mac-secondary)] shrink-0" />}
-            </div>
-            {state === "scanning" && (
-              <div className="w-3 h-3 rounded-full border-2 border-[var(--color-mac-blue)] border-t-transparent animate-spin shrink-0" />
-            )}
-            {state === "done" && result && result.size_bytes > 0 && (
-              <span className="text-xs font-semibold text-[var(--color-mac-blue)] shrink-0">{formatBytes(result.size_bytes)}</span>
-            )}
-            {isEmpty && <span className="text-xs text-[var(--color-mac-secondary)] shrink-0">无缓存</span>}
-          </div>
-          {state === "done" && result && result.file_count > 0 && (
-            <div className="text-xs text-[var(--color-mac-secondary)] mt-0.5">{result.file_count} 个文件</div>
+
+        {/* Expand arrow */}
+        <div className="w-4 shrink-0 flex items-center justify-center">
+          {hasData ? (
+            open
+              ? <ChevronDown size={13} className="text-[var(--color-mac-secondary)]" />
+              : <ChevronRight size={13} className="text-[var(--color-mac-secondary)]" />
+          ) : (
+            <div className="w-4" />
           )}
         </div>
-        {hasData && (
-          <button
-            onClick={() => setOpen((v) => !v)}
-            className="text-[var(--color-mac-secondary)] hover:text-[var(--color-mac-text)] shrink-0 transition-transform"
-            style={{ transform: open ? "rotate(180deg)" : "none" }}
-          >
-            <ChevronDown size={14} />
-          </button>
-        )}
+
+        {/* Name + description */}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm font-medium text-[var(--color-mac-text)]">{name}</span>
+            {requiresSudo && <Lock size={10} className="text-[var(--color-mac-secondary)]" />}
+          </div>
+          {desc && (
+            <p className="text-xs text-[var(--color-mac-secondary)] mt-0.5 truncate">{desc}</p>
+          )}
+        </div>
+
+        {/* Right side: size + badge */}
+        <div className="flex items-center gap-3 shrink-0">
+          {isScanning && (
+            <div className="w-3.5 h-3.5 rounded-full border-2 border-[var(--color-mac-blue)] border-t-transparent animate-spin" />
+          )}
+          {state === "done" && result && result.size_bytes > 0 && (
+            <span className="text-sm text-[var(--color-mac-text)]">
+              共 {formatBytes(result.size_bytes)}
+            </span>
+          )}
+          {state === "done" && result && (
+            result.size_bytes > 0
+              ? <Badge type="warn">建议清理</Badge>
+              : <Badge type="clean">很干净</Badge>
+          )}
+        </div>
       </div>
-      {open && result && <FileTree entries={result.top_paths} maxVisible={10} />}
+
+      {/* Expanded file tree */}
+      {open && result && result.top_paths.length > 0 && (
+        <div className="bg-[#fafafa] border-t border-[var(--color-mac-border)]">
+          <FileTree entries={result.top_paths} maxVisible={8} />
+        </div>
+      )}
     </div>
+  );
+}
+
+function Badge({ type, children }: { type: "clean" | "warn"; children: React.ReactNode }) {
+  if (type === "clean") {
+    return (
+      <span className="text-xs px-2 py-0.5 rounded-full bg-[#e8f9ed] text-[#1a8c3a] font-medium">
+        {children}
+      </span>
+    );
+  }
+  return (
+    <span className="text-xs px-2 py-0.5 rounded-full bg-[#e5f0ff] text-[var(--color-mac-blue)] font-medium">
+      {children}
+    </span>
   );
 }

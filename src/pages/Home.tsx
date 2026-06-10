@@ -42,11 +42,7 @@ export function Home() {
     }
   }
 
-  useEffect(() => {
-    return () => {
-      unlistenRef.current.forEach((fn) => fn());
-    };
-  }, []);
+  useEffect(() => () => { unlistenRef.current.forEach((fn) => fn()); }, []);
 
   const metas = all_categories_meta();
   const groups = metas.reduce<Record<string, typeof metas>>((acc, cat) => {
@@ -57,40 +53,46 @@ export function Home() {
 
   return (
     <div className="flex flex-col h-screen bg-[var(--color-mac-bg)] text-[var(--color-mac-text)]">
-      <div className="flex items-center justify-between px-6 pt-8 pb-4">
+      {/* Header */}
+      <div className="flex items-center justify-between px-5 pt-6 pb-4 bg-[var(--color-mac-bg)]">
         <div>
-          <h1 className="text-xl font-bold">mac_clean</h1>
+          <h1 className="text-lg font-bold text-[var(--color-mac-text)]">mac_clean</h1>
           <p className="text-xs text-[var(--color-mac-secondary)] mt-0.5">macOS 系统清理工具</p>
         </div>
         <DiskOverview diskInfo={diskInfo} />
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 pb-4">
-        {Object.entries(groups).map(([groupName, cats]) => (
-          <CategoryGroup key={groupName} title={groupName}>
-            {cats.map((cat) => {
-              const result = scanResults[cat.id];
-              const cardState = scanState === "idle" ? "idle" : result ? "done" : "scanning";
-              return (
-                <CategoryCard
-                  key={cat.id}
-                  id={cat.id}
-                  name={cat.name}
-                  requiresSudo={cat.requires_sudo}
-                  state={cardState}
-                  result={result}
-                />
-              );
-            })}
-          </CategoryGroup>
-        ))}
+      {/* Category list */}
+      <div className="flex-1 overflow-y-auto px-4 pb-4">
+        {Object.entries(groups).map(([groupName, cats]) => {
+          const groupTotal = cats.reduce((s, c) => s + (scanResults[c.id]?.size_bytes ?? 0), 0);
+          return (
+            <CategoryGroup key={groupName} title={groupName} totalBytes={groupTotal}>
+              {cats.map((cat) => {
+                const result = scanResults[cat.id];
+                const cardState = scanState === "idle" ? "idle" : result ? "done" : "scanning";
+                return (
+                  <CategoryCard
+                    key={cat.id}
+                    id={cat.id}
+                    name={cat.name}
+                    requiresSudo={cat.requires_sudo}
+                    state={cardState}
+                    result={result}
+                  />
+                );
+              })}
+            </CategoryGroup>
+          );
+        })}
       </div>
 
-      <div className="px-6 py-4 border-t border-[var(--color-mac-border)]">
+      {/* Bottom bar */}
+      <div className="px-4 py-3 bg-[var(--color-mac-bg)] border-t border-[var(--color-mac-border)]">
         <button
           onClick={handleScan}
           disabled={scanState === "scanning"}
-          className="w-full py-3 rounded-xl bg-[var(--color-mac-blue)] text-white font-semibold
+          className="w-full py-2.5 rounded-xl bg-[var(--color-mac-blue)] text-white font-semibold
                      text-sm hover:opacity-90 active:opacity-80 transition-opacity
                      disabled:opacity-50 disabled:cursor-not-allowed"
         >

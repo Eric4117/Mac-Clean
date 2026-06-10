@@ -2,10 +2,12 @@
 
 @theme {
   --color-mac-blue: #007aff;
-  --color-mac-bg: #1c1c1e;
-  --color-mac-card: #2c2c2e;
-  --color-mac-border: #3a3a3c;
-  --color-mac-text: #f2f2f7;
-  --color-mac-secondary: #8e8e93;
-  --font-family-sans: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
+  --color-mac-bg: #f2f2f7;
+  --color-mac-card: #ffffff;
+  --color-mac-border: #e0e0e5;
+  --color-mac-text: #1d1d1f;
+  --color-mac-secondary: #6e6e73;
+  --color-mac-green: #34c759;
+  --color-mac-orange: #ff9500;
+  --font-family-sans: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
 }
