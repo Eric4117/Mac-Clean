@@ -1,0 +1,36 @@
+import type { CategoryMeta } from "../types";
+
+export function all_categories_meta(): CategoryMeta[] {
+  return [
+    { id: "system_cache", name: "系统缓存", group: "系统 & 日志", requires_sudo: false },
+    { id: "saved_state", name: "应用保存状态", group: "系统 & 日志", requires_sudo: false },
+    { id: "junk_files", name: "垃圾文件 (.DS_Store)", group: "系统 & 日志", requires_sudo: false },
+    { id: "user_logs", name: "用户日志", group: "系统 & 日志", requires_sudo: false },
+    { id: "system_logs", name: "系统日志", group: "系统 & 日志", requires_sudo: true },
+    { id: "crash_reports", name: "崩溃报告", group: "系统 & 日志", requires_sudo: false },
+    { id: "tmp_files", name: "临时文件", group: "系统 & 日志", requires_sudo: true },
+    { id: "app_cache", name: "应用缓存", group: "应用缓存", requires_sudo: false },
+    { id: "electron_apps", name: "Electron 应用缓存", group: "应用缓存", requires_sudo: false },
+    { id: "browser_chrome", name: "Chrome", group: "浏览器", requires_sudo: false },
+    { id: "browser_safari", name: "Safari", group: "浏览器", requires_sudo: false },
+    { id: "browser_firefox", name: "Firefox", group: "浏览器", requires_sudo: false },
+    { id: "browser_brave", name: "Brave", group: "浏览器", requires_sudo: false },
+    { id: "browser_arc", name: "Arc", group: "浏览器", requires_sudo: false },
+    { id: "browser_edge", name: "Edge", group: "浏览器", requires_sudo: false },
+    { id: "xcode", name: "Xcode", group: "Apple 开发工具", requires_sudo: false },
+    { id: "swift_pm", name: "Swift Package Manager", group: "Apple 开发工具", requires_sudo: false },
+    { id: "cocoapods", name: "CocoaPods", group: "Apple 开发工具", requires_sudo: false },
+    { id: "homebrew", name: "Homebrew", group: "包管理器", requires_sudo: false },
+    { id: "node_cache", name: "Node (npm/yarn/pnpm/bun)", group: "包管理器", requires_sudo: false },
+    { id: "python_cache", name: "Python (pip/conda/poetry)", group: "包管理器", requires_sudo: false },
+    { id: "rust_cache", name: "Rust (Cargo)", group: "包管理器", requires_sudo: false },
+    { id: "java_cache", name: "Java (Gradle/Maven)", group: "包管理器", requires_sudo: false },
+    { id: "flutter_cache", name: "Flutter / Dart", group: "包管理器", requires_sudo: false },
+    { id: "ruby_cache", name: "Ruby (Gems)", group: "包管理器", requires_sudo: false },
+    { id: "vscode_cache", name: "VS Code / Cursor", group: "IDE", requires_sudo: false },
+    { id: "jetbrains_cache", name: "JetBrains IDEs", group: "IDE", requires_sudo: false },
+    { id: "dmg_files", name: "DMG 安装包", group: "其他", requires_sudo: false },
+    { id: "playwright", name: "Playwright 浏览器", group: "其他", requires_sudo: false },
+    { id: "huggingface", name: "HuggingFace 模型缓存", group: "其他", requires_sudo: false },
+  ];
+}
